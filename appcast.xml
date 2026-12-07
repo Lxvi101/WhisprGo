@@ -6,6 +6,16 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>WhisprGo</title>
         <item>
+            <title>1.6.0</title>
+            <pubDate>Mon, 07 Dec 2026 13:16:33 +0100</pubDate>
+            <link>https://github.com/Lxvi101/WhisprGo/releases/tag/v1.6.0</link>
+            <sparkle:version>10</sparkle:version>
+            <sparkle:shortVersionString>1.6.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/Lxvi101/WhisprGo/releases/download/v1.6.0/WhisprGo-1.6.0.dmg" length="11539574" type="application/octet-stream" sparkle:edSignature="jr4tHsjKSqLqykSb+yJ3bxD4Wnh1LTjEJjQiQmWWc8M/1j7SOqDCyua+a5trmspQp2/Zhbkpp0fD9WiJj2X9Bg=="/>
+        </item>
+        <item>
             <title>1.5.1</title>
             <pubDate>Sat, 14 Nov 2026 10:47:27 +0100</pubDate>
             <link>https://github.com/Lxvi101/WhisprGo/releases/tag/v1.5.1</link>
@@ -25,19 +35,9 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
             <enclosure url="https://github.com/Lxvi101/WhisprGo/releases/download/v1.5.0/WhisprGo-1.5.0.dmg" length="11483799" type="application/octet-stream" sparkle:edSignature="y1V1wVdG0rtKTyqAHVrK2R6jYtbn2+Ic6BjorsVlmnlBccuThyui6ZDY5S7SayibFGwDrv2ulzpoCzsMPcXRCQ=="/>
         </item>
-        <item>
-            <title>1.4.0</title>
-            <pubDate>Mon, 26 Oct 2026 22:45:50 +0100</pubDate>
-            <link>https://github.com/Lxvi101/WhisprGo/releases/tag/v1.4.0</link>
-            <sparkle:version>7</sparkle:version>
-            <sparkle:shortVersionString>1.4.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/Lxvi101/WhisprGo/releases/download/v1.4.0/WhisprGo-1.4.0.dmg" length="10916977" type="application/octet-stream" sparkle:edSignature="lu97egnCh4KR4Uz0XxYwYOJ94kgnxsU7job0f8o15CyYgsp4nd6c/918Of4Ttak6zhkQgBzai90LP8F3P04yCg=="/>
-        </item>
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: Ft1tKrzMzGF5pi3iYk7xKYwBcw6dbEIHFzKDASikB/4IFQDnJrTQNhEE2pFTh/T8cWPjzD6XKFGIkVWfx4DwDw==
-length: 2715
+edSignature: w8uw5rQX1Z+YjKv75WaPab9eN9K5kYrbg1KWhghEMIG+E3ZcdT892cWwBfMoZNmOaeyKgncpQKSE7g6c9cpgAg==
+length: 2716
 -->
