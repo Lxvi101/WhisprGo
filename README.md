@@ -27,6 +27,24 @@ Downloaded transcription models can be removed in **Settings → Models**. Choos
 
 Shortcuts are managed in **Settings → General → Shortcuts**. Click any shortcut and press a new key combination; changes apply immediately. WhisprGo prevents duplicates and protects ordinary typing keys from being assigned without a modifier.
 
+## Command line
+
+The app binary is also a command line tool that transcribes audio and video files with the same modes as dictation: Fast, Pro (Instruct or Gemini), and ChatGPT. It uses the app's settings, ChatGPT sign-in, API keys, and downloaded models, so there is nothing extra to set up. Link it once:
+
+```sh
+ln -s /Applications/WhisprGo.app/Contents/MacOS/WhisprGo ~/.local/bin/whisprgo
+```
+
+Then:
+
+```sh
+whisprgo transcribe --mode chatgpt lecture.mp4 > lecture.txt
+whisprgo transcribe -m chatgpt --timestamps -o ~/Transcripts ~/Desktop/Course
+whisprgo modes   # modes, sign-in and key status, profiles, models
+```
+
+Without `--mode`, the app's current mode is used. Folders are searched recursively and their structure is kept under `-o`; files that already have a transcript are skipped, so an interrupted batch resumes where it stopped. Long recordings are split into sections of about two minutes (`--chunk`) at the quietest moment near each boundary, and cloud modes send several sections at once (`--jobs`). Rate limits and network errors are retried with backoff; a missing sign-in or key stops the run. AVFoundation decodes MP4, MOV, M4A, MP3, WAV, and similar files; AVI, MKV, WebM, and other containers are decoded with `ffmpeg` when it is installed. Run `whisprgo help` for every option.
+
 ## Requirements
 
 - macOS 14 or newer

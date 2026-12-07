@@ -1,7 +1,6 @@
 import AppKit
 import SwiftUI
 
-@main
 struct WhisprGoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var engine = DictationEngine.shared
