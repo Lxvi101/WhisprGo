@@ -1,0 +1,29 @@
+[package]
+name = "whisprgo-core"
+description = "Shared types, settings, catalog, and secrets for WhisprGo on Windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+parking_lot.workspace = true
+tokio.workspace = true
+regex.workspace = true
+
+[dependencies.windows]
+workspace = true
+features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_System_Memory",
+    "Win32_UI_Shell",
+    "Win32_System_Com",
+    "Win32_UI_Input_KeyboardAndMouse",
+]

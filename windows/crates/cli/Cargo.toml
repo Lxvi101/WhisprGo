@@ -1,0 +1,22 @@
+[package]
+name = "whisprgo-cli"
+description = "WhisprGo command line: transcribe audio and video files with the dictation modes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "whisprgo-cli"
+path = "src/main.rs"
+
+[dependencies]
+whisprgo-core.workspace = true
+whisprgo-audio.workspace = true
+whisprgo-cloud.workspace = true
+whisprgo-asr.workspace = true
+anyhow.workspace = true
+log.workspace = true
+tokio.workspace = true
+futures.workspace = true
+parking_lot.workspace = true

@@ -1,0 +1,36 @@
+[package]
+name = "whisprgo-cloud"
+description = "OpenAI, Gemini, and ChatGPT clients for WhisprGo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+whisprgo-core.workspace = true
+thiserror.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+tokio.workspace = true
+# ALPN lets SChannel negotiate HTTP/2 with the cloud services.
+reqwest = { workspace = true, features = ["native-tls-alpn"] }
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+sha2.workspace = true
+rand.workspace = true
+uuid.workspace = true
+futures.workspace = true
+regex.workspace = true
+# 32 kbps MP3 for uploads: LAME compiled with `cc` (no cmake, clang, or nasm). LGPL-3.0.
+mp3lame-encoder = "0.3"
+unicode-normalization = "0.1"
+
+[target.'cfg(windows)'.dependencies.windows]
+workspace = true
+features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]

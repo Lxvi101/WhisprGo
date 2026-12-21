@@ -1,0 +1,32 @@
+[package]
+name = "whisprgo-asr"
+description = "On-device transcription (sherpa-onnx) and model downloads for WhisprGo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+whisprgo-core.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+futures.workspace = true
+# Linked dynamically: the prebuilt static libraries need a newer MSVC STL
+# (VS 2022 17.10+) and the static CRT. The `shared` build copies
+# sherpa-onnx-c-api.dll and onnxruntime.dll next to the build outputs.
+sherpa-onnx = { version = "2.0.4", default-features = false, features = ["shared"] }
+
+[target.'cfg(windows)'.dependencies.windows]
+workspace = true
+features = ["Win32_System_SystemInformation", "Win32_Storage_FileSystem"]
+
+[target.'cfg(windows)'.dev-dependencies.windows]
+workspace = true
+features = ["Win32_System_ProcessStatus", "Win32_System_Threading"]
