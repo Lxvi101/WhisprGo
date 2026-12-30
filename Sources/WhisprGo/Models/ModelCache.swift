@@ -1,3 +1,4 @@
+import FluidAudio
 import Foundation
 
 enum ModelCache {
@@ -95,8 +96,48 @@ enum ModelCache {
         UserDefaults.standard.set(folder.path, forKey: pathPrefix + modelID)
     }
 
+    /// True when a model can load without touching the network.
     static func isDownloaded(_ modelID: String) -> Bool {
-        cachedFolder(for: modelID) != nil
+        guard let folder = cachedFolder(for: modelID) else { return false }
+        switch ModelCatalog.all.first(where: { $0.id == modelID })?.backend {
+        case let .localPhonon(variant, _):
+            return PhononInstalledFiles(directory: folder).isComplete(for: variant)
+        case .localTinyASR:
+            return TinyASRInstaller.installedFiles(for: TinyASRLanguage.selected, in: folder) != nil
+        case let .localCohere(variant, _):
+            // Recorded before an app update that pins another conversion.
+            return folder.lastPathComponent
+                == CohereInstaller.installedDirectory(for: variant, in: folder).lastPathComponent
+        case .localParakeet:
+            return AsrModels.modelsExist(at: folder, version: .v3, encoderPrecision: .int8)
+        case .localWhisper, .openAI, nil:
+            return true
+        }
+    }
+
+    /// Deletes what an interrupted download left behind. Recent leftovers stay:
+    /// the command line tool may be downloading right now, and a failed
+    /// download continues from them.
+    static func removeAbandonedDownloads(olderThan age: TimeInterval = 24 * 60 * 60) {
+        let fileManager = FileManager.default
+        guard let root = try? modelsRoot(),
+              let models = try? fileManager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        else { return }
+        for model in models {
+            let contents = (try? fileManager.contentsOfDirectory(
+                at: model,
+                includingPropertiesForKeys: [.contentModificationDateKey]
+            )) ?? []
+            for folder in contents
+                where folder.lastPathComponent.hasPrefix("staging-")
+                || folder.lastPathComponent.hasPrefix("partial-")
+            {
+                let modified = (try? folder.resourceValues(forKeys: [.contentModificationDateKey]))?
+                    .contentModificationDate
+                guard let modified, Date().timeIntervalSince(modified) > age else { continue }
+                try? fileManager.removeItem(at: folder)
+            }
+        }
     }
 
     /// Bytes a model's downloads occupy on disk, or nil when nothing is stored.

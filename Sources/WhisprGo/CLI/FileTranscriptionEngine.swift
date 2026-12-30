@@ -10,6 +10,8 @@ final class FileTranscriptionEngine: @unchecked Sendable {
         let proEngine: ProModeEngine
         let model: TranscriptionModel
         let profile: ProProfile
+        /// Set by `--download`. Without it a missing model is an error.
+        var allowsModelDownload = false
     }
 
     struct SectionResult: Sendable {
@@ -84,12 +86,20 @@ final class FileTranscriptionEngine: @unchecked Sendable {
     private func prepareRuntime(progress: @escaping @Sendable (String) -> Void) async throws {
         let model = configuration.model
         let name = model.name
-        progress(model.isLocal ? "Loading \(name)…" : "Preparing \(name)…")
-        try await runtime.prepare(model: model) { fraction in
-            if fraction < 1 {
-                progress("Downloading \(name)… \(Int(fraction * 100))%")
+        if model.isLocal, !ModelCache.isDownloaded(model.id) {
+            guard configuration.allowsModelDownload else {
+                throw CommandLineUsageError(
+                    message: "\(name) is not downloaded. Add --download to download it (\(model.sizeLabel ?? "")), or download it in WhisprGo Settings → Models."
+                )
+            }
+            try await ModelInstaller.install(model) { fraction in
+                if fraction < 1 {
+                    progress("Downloading \(name)… \(Int(fraction * 100))%")
+                }
             }
         }
+        progress(model.isLocal ? "Loading \(name)…" : "Preparing \(name)…")
+        try await runtime.prepare(model: model)
     }
 
     func transcribe(section samples: [Float]) async throws -> SectionResult {

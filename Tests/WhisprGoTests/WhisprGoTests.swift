@@ -38,7 +38,10 @@ final class WhisprGoTests: XCTestCase {
         XCTAssertEqual(Set(ModelCatalog.all.map(\.id)).count, ModelCatalog.all.count)
         XCTAssertEqual(ModelCatalog.model(id: ModelCatalog.defaultModelID).id, "local.phonon.2.5")
         XCTAssertEqual(ModelCatalog.model(id: ModelCatalog.defaultModelID).name, "Phonon 2.5")
-        XCTAssertEqual(ModelCatalog.featured.map(\.id), ["local.phonon.2.5", "local.phonon.2.5.en"])
+        XCTAssertEqual(ModelCatalog.featured.map(\.id), [
+            "local.phonon.2.5", "local.phonon.2.5.en",
+            "local.cohere.transcribe.2.nano", "local.tinyasr",
+        ])
         XCTAssertEqual(ModelCatalog.model(id: "local.parakeet.v3").tier, .legacy)
         XCTAssertTrue(ModelCatalog.all.contains(where: { !$0.isLocal }))
     }

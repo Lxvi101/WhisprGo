@@ -5,6 +5,11 @@ import SwiftUI
 struct FeaturedModelCards: View {
     @ObservedObject var engine: DictationEngine
 
+    private static let pairs: [[TranscriptionModel]] = {
+        let models = ModelCatalog.featured
+        return stride(from: 0, to: models.count, by: 2).map { Array(models[$0..<min($0 + 2, models.count)]) }
+    }()
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
@@ -16,12 +21,16 @@ struct FeaturedModelCards: View {
             }
             .padding(.horizontal, 4)
 
-            HStack(alignment: .top, spacing: 12) {
-                ForEach(ModelCatalog.featured) { model in
-                    FeaturedModelCard(model: model, engine: engine)
+            VStack(spacing: 12) {
+                ForEach(Self.pairs, id: \.self) { pair in
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(pair) { model in
+                            FeaturedModelCard(model: model, engine: engine)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -35,7 +44,9 @@ private struct FeaturedModelCard: View {
 
     private var isSelected: Bool { engine.selectedModelID == model.id }
     private var isDownloaded: Bool { engine.isModelDownloaded(model.id) }
+    private var downloadProgress: Double? { engine.downloadProgress(for: model.id) }
     private var highlights: TranscriptionModel.Highlights? { model.highlights }
+    private var isTinyASR: Bool { model.id == ModelCatalog.tinyASRModelID }
 
     var body: some View {
         Button {
@@ -46,14 +57,14 @@ private struct FeaturedModelCard: View {
                 if let highlights {
                     LanguageDotField(
                         lit: highlights.languageCount,
-                        total: ModelCatalog.featured.compactMap(\.highlights?.languageCount).max() ?? 25,
+                        total: max(25, highlights.languageCount),
                         isActive: isSelected
                     )
                     .frame(height: 14)
                     stats(highlights)
                 }
                 status
-                    .frame(height: 16, alignment: .leading)
+                    .frame(height: 26, alignment: .leading)
             }
             .padding(14)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -87,28 +98,51 @@ private struct FeaturedModelCard: View {
                 engine.removeDownloadedModel(model.id)
             }
         } message: {
-            Text("This frees \(removableSize ?? "its downloaded data") of storage. Selecting it later downloads it again automatically.")
+            Text("This frees \(removableSize ?? "its downloaded data") of storage. You can download it again later.")
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .overlay(alignment: .bottomTrailing) {
-            if isDownloaded && !isSelected {
-                Button(action: confirmRemoval) {
-                    Image(systemName: "trash")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Signal.textSecondary)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!engine.canRemoveDownloadedModel(model.id))
-                .help("Remove download to free up space")
-                .accessibilityLabel("Remove \(model.name) download")
-                .padding(8)
-                .transition(.opacity)
+        // Controls sit above the card: a button inside a button's label never
+        // receives its own clicks.
+        .overlay(alignment: .bottomLeading) {
+            if !isDownloaded, downloadProgress == nil {
+                ModelDownloadButton(model: model, engine: engine, prominent: isSelected)
+                    .padding(14)
+                    .transition(.opacity)
             }
         }
+        .overlay(alignment: .bottomTrailing) {
+            HStack(spacing: 6) {
+                if isTinyASR, downloadProgress == nil { TinyASRLanguagePicker(engine: engine) }
+                if downloadProgress != nil {
+                    cardIcon("xmark", help: "Cancel download", action: engine.cancelModelDownload)
+                        .accessibilityLabel("Cancel \(model.name) download")
+                } else if isDownloaded && !isSelected {
+                    cardIcon("trash", help: "Remove download to free up space", action: confirmRemoval)
+                        .disabled(!engine.canRemoveDownloadedModel(model.id))
+                        .accessibilityLabel("Remove \(model.name) download")
+                }
+            }
+            .frame(height: 26)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 14)
+        }
+        .animation(Signal.motion, value: downloadProgress == nil)
+        .animation(Signal.motion, value: isDownloaded)
+    }
+
+    private func cardIcon(_ systemImage: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 11))
+                .foregroundStyle(Signal.textSecondary)
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .transition(.opacity)
     }
 
     private var header: some View {
@@ -138,38 +172,44 @@ private struct FeaturedModelCard: View {
                 value: "\(highlights.languageCount)",
                 label: highlights.languageCount == 1 ? "language" : "languages"
             )
-            ModelStat(
-                value: String(format: "%.1f%%", highlights.englishWordErrorRate),
-                label: "English errors"
-            )
-            .help("Average word error rate on the Open ASR Leaderboard's seven English test sets. Lower is better.")
+            if let errorRate = highlights.englishWordErrorRate {
+                ModelStat(
+                    value: String(format: "%.1f%%", errorRate),
+                    label: "English errors"
+                )
+                .help("Average word error rate on the Open ASR Leaderboard's seven English test sets. Lower is better.")
+            }
             ModelStat(value: model.sizeLabel ?? "", label: "download")
         }
     }
 
     @ViewBuilder
     private var status: some View {
-        if isSelected {
+        if let downloadProgress {
+            HStack(spacing: 8) {
+                DotProgressBar(progress: downloadProgress)
+                    .frame(maxWidth: 200)
+                Text("\(Int(downloadProgress * 100))%")
+                    .font(.system(size: 11, weight: .medium))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .foregroundStyle(Signal.textSecondary)
+            }
+            .padding(.trailing, 26)
+        } else if !isDownloaded {
+            // The Download button is overlaid here.
+            Color.clear
+        } else if isSelected {
             switch engine.modelState {
-            case let .downloading(progress):
-                HStack(spacing: 8) {
-                    DotProgressBar(progress: progress)
-                    Text("\(Int(progress * 100))%")
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                        .foregroundStyle(Signal.textSecondary)
-                }
             case .warming, .starting:
                 statusText("Preparing model", systemImage: "circle.dotted")
-            case .ready, .needsAPIKey:
+            case .ready, .needsAPIKey, .notDownloaded:
                 statusText("Selected", systemImage: "checkmark")
             case .failed:
                 statusText("Needs attention", systemImage: "exclamationmark.circle")
             }
-        } else if isDownloaded {
-            statusText("Downloaded", systemImage: "arrow.down.circle")
         } else {
-            statusText("Downloads when selected", systemImage: nil)
+            statusText("Downloaded", systemImage: "arrow.down.circle")
         }
     }
 
@@ -190,7 +230,9 @@ private struct FeaturedModelCard: View {
         var parts = [model.name]
         if let highlights {
             parts.append("\(highlights.languageCount) \(highlights.languageCount == 1 ? "language" : "languages")")
-            parts.append(String(format: "%.1f percent English word error rate", highlights.englishWordErrorRate))
+            if let errorRate = highlights.englishWordErrorRate {
+                parts.append(String(format: "%.1f percent English word error rate", errorRate))
+            }
         }
         if let size = model.sizeLabel { parts.append("\(size) download") }
         if isDownloaded, !isSelected { parts.append("downloaded") }
@@ -202,6 +244,64 @@ private struct FeaturedModelCard: View {
             ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
         }
         isConfirmingRemoval = true
+    }
+}
+
+/// The one control that starts a model download.
+struct ModelDownloadButton: View {
+    let model: TranscriptionModel
+    @ObservedObject var engine: DictationEngine
+    var prominent = false
+    var showsSize = false
+
+    var body: some View {
+        Button {
+            engine.downloadModel(model.id)
+        } label: {
+            Label(title, systemImage: "arrow.down")
+        }
+        .buttonStyle(SignalPillButtonStyle(prominent: prominent))
+        .disabled(engine.modelDownload != nil)
+        .help(engine.modelDownload == nil ? "Download \(model.name)" : "Another model is downloading")
+        .accessibilityLabel("Download \(model.name), \(model.sizeLabel ?? "")")
+    }
+
+    private var title: String {
+        guard showsSize, let size = model.sizeLabel else { return "Download" }
+        return "Download · \(size)"
+    }
+}
+
+struct TinyASRLanguagePicker: View {
+    @ObservedObject var engine: DictationEngine
+
+    var body: some View {
+        // A menu is as wide as the chosen language, not the longest one, which
+        // would not fit next to the Download button.
+        Menu {
+            Picker(
+                "TinyASR language",
+                selection: Binding(
+                    get: { engine.tinyASRLanguage },
+                    set: { engine.setTinyASRLanguage($0) }
+                )
+            ) {
+                ForEach(TinyASRLanguage.all) { language in
+                    Text(language.name).tag(language)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.inline)
+        } label: {
+            Text(engine.tinyASRLanguage.name)
+                .font(.system(size: 11, weight: .medium))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .disabled(engine.activity != .idle)
+        .accessibilityLabel("TinyASR language")
+        .accessibilityValue(engine.tinyASRLanguage.name)
+        .help("The language you speak. Some languages need their own 35 MB download.")
     }
 }
 

@@ -17,6 +17,8 @@ struct TranscribeOptions: Equatable {
     var proEngine: ProModeEngine?
     /// nil uses the transcription model selected in the app.
     var modelID: String?
+    /// Models are only downloaded when asked for.
+    var downloadsModel = false
     /// nil uses the Pro profile selected in the app.
     var profileName: String?
     var outputDirectory: String?
@@ -102,6 +104,8 @@ enum CommandLineArguments {
                     throw usage("Unknown model '\(id)'. Run 'whisprgo modes' to list models.")
                 }
                 options.modelID = id
+            case "--download":
+                options.downloadsModel = true
             case "-p", "--profile":
                 options.profileName = try flagValue()
             case "-o", "--output":
@@ -178,6 +182,7 @@ enum CommandLineArguments {
           --pro-engine <e>   instruct or gemini. Default: the app's Pro engine.
           --model <id>       Transcription model for Fast and Instruct Pro.
                              Default: the app's model. See 'whisprgo modes'.
+          --download         Download the model first if this Mac lacks it.
       -p, --profile <name>   Pro profile. Default: the app's selected profile.
       -o, --output <dir>     Write <name>.txt files here (folder structure is
                              kept). Without it, one file prints to stdout and

@@ -18,7 +18,7 @@ final class CommandLineToolTests: XCTestCase {
     func testTranscribeParsesEveryOption() throws {
         let request = try CommandLineArguments.parse([
             "transcribe", "-m", "chatgpt", "--model=local.phonon.2.5.en", "-p", "Paperize",
-            "-o", "out", "-t", "--chunk", "90", "-j", "6", "-f", "-q", "a.mp4", "--", "-odd.mp3",
+            "-o", "out", "-t", "--download", "--chunk", "90", "-j", "6", "-f", "-q", "a.mp4", "--", "-odd.mp3",
         ])
         var expected = TranscribeOptions()
         expected.inputs = ["a.mp4", "-odd.mp3"]
@@ -27,6 +27,7 @@ final class CommandLineToolTests: XCTestCase {
         expected.profileName = "Paperize"
         expected.outputDirectory = "out"
         expected.timestamps = true
+        expected.downloadsModel = true
         expected.chunkSeconds = 90
         expected.jobs = 6
         expected.overwrite = true

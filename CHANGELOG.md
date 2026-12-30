@@ -2,6 +2,14 @@
 
 All notable changes to WhisprGo are documented here.
 
+## Unreleased
+
+- On-device models are only downloaded when you press Download. Selecting a model, launching WhisprGo, or updating it never starts a download, and a download can be cancelled.
+- You can keep dictating with one model while another downloads.
+- Added Cohere Transcribe 2 Nano: 14 languages with automatic detection.
+- Added TinyASR, Telegram's small on-device model: 75 languages in packs of about 35 MB, one language at a time.
+- The command line tool reports a missing model instead of downloading it; `--download` fetches it.
+
 ## 1.3.0 — 2026-09-30
 
 - Redesigned the menu and Settings: a simpler, monochrome interface that follows the system light or dark appearance, with a live dot-matrix waveform that reacts to your voice.

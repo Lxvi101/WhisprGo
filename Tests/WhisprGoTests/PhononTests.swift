@@ -151,7 +151,7 @@ final class PhononTests: XCTestCase {
             defer { try? FileManager.default.removeItem(at: root) }
 
             let archive = URL(fileURLWithPath: archives).appendingPathComponent(variant.archiveName)
-            XCTAssertEqual(try PhononInstaller.sha256(of: archive), variant.archiveSHA256)
+            XCTAssertEqual(try ModelFileDownloader.sha256(of: archive), variant.archiveSHA256)
 
             var started = Date()
             let extracted = root.appendingPathComponent("extracted")

@@ -7,14 +7,11 @@ import MLX
 /// converts it once into the MLX layout WhisprGo loads.
 enum PhononInstaller {
     enum InstallError: LocalizedError {
-        case download(String)
         case checksum(String)
         case archive(String)
 
         var errorDescription: String? {
             switch self {
-            case let .download(detail):
-                return "The Phonon model could not be downloaded: \(detail)"
             case let .checksum(file):
                 return "The downloaded \(file) did not match its published checksum. Try again."
             case let .archive(detail):
@@ -51,7 +48,7 @@ enum PhononInstaller {
         defer { try? fileManager.removeItem(at: staging) }
 
         let archive = staging.appendingPathComponent(variant.archiveName)
-        try await PhononDownloader.download(
+        try await ModelFileDownloader.download(
             variant.archiveURL,
             to: archive,
             expectedBytes: variant.archiveBytes
@@ -60,7 +57,7 @@ enum PhononInstaller {
         }
         try Task.checkCancellation()
 
-        guard try sha256(of: archive) == variant.archiveSHA256 else {
+        guard try ModelFileDownloader.sha256(of: archive) == variant.archiveSHA256 else {
             throw InstallError.checksum(variant.archiveName)
         }
         progress(0.92)
@@ -103,16 +100,6 @@ enum PhononInstaller {
         try fileManager.moveItem(at: output, to: destination)
         progress(1)
         return destination
-    }
-
-    static func sha256(of url: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: 4 << 20), !chunk.isEmpty {
-            hasher.update(data: chunk)
-        }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     /// Streams a zstd-compressed tar archive, writing only the requested
@@ -289,99 +276,5 @@ private struct TarReader {
         try entry.handle.close()
         digests[entry.name] = entry.hasher.finalize().map { String(format: "%02x", $0) }.joined()
         current = nil
-    }
-}
-
-/// A file download with progress and cooperative cancellation.
-private final class PhononDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-    private let destination: URL
-    private let expectedBytes: Int64
-    private let progress: @Sendable (Double) -> Void
-    private var continuation: CheckedContinuation<Void, Error>?
-    private let lock = NSLock()
-
-    private init(destination: URL, expectedBytes: Int64, progress: @escaping @Sendable (Double) -> Void) {
-        self.destination = destination
-        self.expectedBytes = expectedBytes
-        self.progress = progress
-    }
-
-    static func download(
-        _ url: URL,
-        to destination: URL,
-        expectedBytes: Int64,
-        progress: @escaping @Sendable (Double) -> Void
-    ) async throws {
-        let delegate = PhononDownloader(
-            destination: destination,
-            expectedBytes: expectedBytes,
-            progress: progress
-        )
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 60
-        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
-
-        let task = session.downloadTask(with: url)
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                delegate.lock.withLock { delegate.continuation = continuation }
-                task.resume()
-            }
-        } onCancel: {
-            task.cancel()
-        }
-    }
-
-    private func resume(with result: Result<Void, Error>) {
-        let continuation = lock.withLock { () -> CheckedContinuation<Void, Error>? in
-            defer { self.continuation = nil }
-            return self.continuation
-        }
-        continuation?.resume(with: result)
-    }
-
-    func urlSession(
-        _ session: URLSession,
-        downloadTask: URLSessionDownloadTask,
-        didWriteData bytesWritten: Int64,
-        totalBytesWritten: Int64,
-        totalBytesExpectedToWrite: Int64
-    ) {
-        let total = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : expectedBytes
-        progress(min(1, Double(totalBytesWritten) / Double(max(total, 1))))
-    }
-
-    func urlSession(
-        _ session: URLSession,
-        downloadTask: URLSessionDownloadTask,
-        didFinishDownloadingTo location: URL
-    ) {
-        do {
-            if let response = downloadTask.response as? HTTPURLResponse,
-               !(200..<300).contains(response.statusCode)
-            {
-                throw PhononInstaller.InstallError.download("HTTP \(response.statusCode)")
-            }
-            let size = (try FileManager.default.attributesOfItem(atPath: location.path)[.size] as? NSNumber)?
-                .int64Value ?? 0
-            guard size == expectedBytes else {
-                throw PhononInstaller.InstallError.download("received \(size) of \(expectedBytes) bytes")
-            }
-            try? FileManager.default.removeItem(at: destination)
-            try FileManager.default.moveItem(at: location, to: destination)
-            resume(with: .success(()))
-        } catch {
-            resume(with: .failure(error))
-        }
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let error else { return }
-        if (error as? URLError)?.code == .cancelled {
-            resume(with: .failure(CancellationError()))
-        } else {
-            resume(with: .failure(PhononInstaller.InstallError.download(error.localizedDescription)))
-        }
     }
 }

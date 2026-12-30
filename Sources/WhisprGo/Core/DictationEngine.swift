@@ -20,11 +20,20 @@ final class DictationEngine: ObservableObject {
 
     enum ModelState: Equatable {
         case starting
-        case downloading(Double)
+        /// The selected on-device model is not on this Mac. Nothing downloads
+        /// until the user asks for it.
+        case notDownloaded
         case warming
         case ready
         case needsAPIKey
         case failed(String)
+    }
+
+    /// The one model download in progress, independent of which model is
+    /// selected, so dictation with another model keeps working meanwhile.
+    struct ModelDownload: Equatable {
+        let modelID: String
+        var progress: Double
     }
 
     struct Permissions: Equatable {
@@ -45,6 +54,8 @@ final class DictationEngine: ObservableObject {
     @Published private(set) var openAIKeyConfigured = KeychainStore.openAIAPIKey() != nil
     @Published private(set) var googleAPIKeyConfigured = KeychainStore.googleAPIKey() != nil
     @Published private(set) var modelCacheRevision = 0
+    @Published private(set) var modelDownload: ModelDownload?
+    @Published private(set) var tinyASRLanguage = TinyASRLanguage.selected
     @Published private(set) var keepMicrophoneActive: Bool
     @Published private(set) var allowedExternalMicrophoneUIDs: Set<String>
     @Published private(set) var knownExternalMicrophoneNames: [String: String]
@@ -113,6 +124,7 @@ final class DictationEngine: ObservableObject {
     private var recordingContext: AccessibilityContextSnapshot?
     private var lastCompletedTranscript: String?
     private var modelPreparationTask: Task<Void, Never>?
+    private var modelDownloadTask: Task<Void, Never>?
     private var transcriptionTask: Task<Void, Never>?
     private var proPreparationTask: Task<Void, Never>?
     private var proCleanupDraft: ProCleanupDraft?
@@ -161,6 +173,8 @@ final class DictationEngine: ObservableObject {
         let shouldAdoptCurrentDefault = defaults.integer(forKey: Self.defaultModelVersionKey)
             < Self.currentDefaultModelVersion
             && (savedModelID.map(Self.previousDefaultModelIDs.contains) ?? true)
+            // Never trade a model that works for one that needs a download.
+            && !(savedModelID.map(ModelCache.isDownloaded) ?? false)
         let requestedModelID = shouldAdoptCurrentDefault
             ? ModelCatalog.defaultModelID
             : (savedModelID ?? ModelCatalog.defaultModelID)
@@ -234,7 +248,8 @@ final class DictationEngine: ObservableObject {
         if !usesSelectedTranscriptionModel { return "Ready" }
         switch modelState {
         case .starting: return "Starting"
-        case .downloading: return "Downloading model"
+        case .notDownloaded:
+            return modelDownload == nil ? "Download a model" : "Downloading model"
         case .warming: return "Warming model"
         case .ready: return "Ready"
         case .needsAPIKey: return "API key needed"
@@ -268,7 +283,10 @@ final class DictationEngine: ObservableObject {
         }
         switch modelState {
         case .starting: return "Preparing WhisprGo"
-        case let .downloading(progress):
+        case .notDownloaded:
+            guard let progress = modelDownload?.progress else {
+                return "\(selectedModel.name) is not downloaded"
+            }
             return "\(Int(progress * 100))% downloaded"
         case .warming: return "Optimizing for this Mac"
         case .ready:
@@ -287,6 +305,11 @@ final class DictationEngine: ObservableObject {
                 ? "waveform.circle"
                 : "exclamationmark.circle"
         }
+    }
+
+    /// Dictation is waiting for the user to download the selected model.
+    var needsModelDownload: Bool {
+        usesSelectedTranscriptionModel && modelState == .notDownloaded
     }
 
     private var pipelineIsReady: Bool {
@@ -314,6 +337,7 @@ final class DictationEngine: ObservableObject {
         }
         refreshPermissions()
         prepareSelectedModel()
+        Task.detached(priority: .background) { ModelCache.removeAbandonedDownloads() }
 
         if !permissions.isComplete {
             requestPermissions()
@@ -322,6 +346,7 @@ final class DictationEngine: ObservableObject {
 
     func shutdown() {
         chatGPTSignInTask?.cancel()
+        modelDownloadTask?.cancel()
         modelPreparationTask?.cancel()
         transcriptionTask?.cancel()
         cancelProPreparation()
@@ -518,6 +543,68 @@ final class DictationEngine: ObservableObject {
         }
     }
 
+    /// The only way the app downloads a model: the user pressed Download.
+    func downloadModel(_ id: String) {
+        let model = ModelCatalog.model(id: id)
+        guard modelDownloadTask == nil, model.isLocal, !ModelCache.isDownloaded(id) else { return }
+        lastError = nil
+        modelDownload = ModelDownload(modelID: id, progress: 0)
+        modelDownloadTask = Task { [weak self] in
+            var failure: String?
+            do {
+                try await ModelInstaller.install(model) { progress in
+                    Task { @MainActor in
+                        guard let self, self.modelDownload?.modelID == id else { return }
+                        self.modelDownload?.progress = progress
+                    }
+                }
+            } catch {
+                // Cancelling is a choice, not a failure worth reporting.
+                if !Task.isCancelled { failure = error.localizedDescription }
+            }
+            self?.finishModelDownload(id, failure: failure)
+        }
+    }
+
+    func cancelModelDownload() {
+        modelDownloadTask?.cancel()
+    }
+
+    func downloadProgress(for id: String) -> Double? {
+        modelDownload?.modelID == id ? modelDownload?.progress : nil
+    }
+
+    private func finishModelDownload(_ id: String, failure: String?) {
+        modelDownloadTask = nil
+        modelDownload = nil
+        modelCacheRevision &+= 1
+        if let failure { lastError = failure }
+        guard ModelCache.isDownloaded(id) else { return }
+
+        // Start using it when nothing else works yet. A working selection
+        // stays; the new model is one click away.
+        if selectedModelID != id, activity == .idle, !ModelCache.isDownloaded(selectedModelID),
+           selectedModel.isLocal
+        {
+            selectedModelID = id
+        }
+        if selectedModelID == id, usesSelectedTranscriptionModel {
+            prepareSelectedModel()
+        }
+    }
+
+    func setTinyASRLanguage(_ language: TinyASRLanguage) {
+        let id = ModelCatalog.tinyASRModelID
+        guard activity == .idle, tinyASRLanguage != language, modelDownload?.modelID != id else { return }
+        TinyASRLanguage.selected = language
+        tinyASRLanguage = language
+        modelCacheRevision &+= 1
+        lastError = nil
+        if selectedModelID == id, usesSelectedTranscriptionModel {
+            prepareSelectedModel()
+        }
+    }
+
     func setDictationMode(_ mode: DictationMode) {
         guard activity == .idle, dictationMode != mode else { return }
         dictationMode = mode
@@ -656,13 +743,14 @@ final class DictationEngine: ObservableObject {
     func canRemoveDownloadedModel(_ id: String) -> Bool {
         guard activity == .idle,
               selectedModelID != id,
+              modelDownload?.modelID != id,
               ModelCache.isDownloaded(id)
         else { return false }
 
         switch modelState {
-        case .ready, .needsAPIKey, .failed:
+        case .ready, .needsAPIKey, .notDownloaded, .failed:
             return true
-        case .starting, .downloading, .warming:
+        case .starting, .warming:
             return false
         }
     }
@@ -887,9 +975,18 @@ final class DictationEngine: ObservableObject {
             return
         }
 
-        modelState = model.isLocal && !ModelCache.isDownloaded(model.id)
-            ? .downloading(0)
-            : .warming
+        if model.isLocal, !ModelCache.isDownloaded(model.id) {
+            modelState = .notDownloaded
+            modelPreparationTask = Task { [runtime] in
+                if let previousPreparation {
+                    await previousPreparation.value
+                }
+                await runtime.release()
+            }
+            return
+        }
+
+        modelState = .warming
 
         modelPreparationTask = Task { [weak self] in
             guard let self else { return }
@@ -900,17 +997,7 @@ final class DictationEngine: ObservableObject {
             }
             guard !Task.isCancelled else { return }
             do {
-                try await runtime.prepare(model: model) { [weak self] progress in
-                    Task { @MainActor in
-                        guard let self,
-                              self.usesSelectedTranscriptionModel,
-                              self.selectedModelID == model.id
-                        else { return }
-                        self.modelState = progress < 0.999
-                            ? .downloading(progress)
-                            : .warming
-                    }
-                }
+                try await runtime.prepare(model: model)
                 guard !Task.isCancelled,
                       usesSelectedTranscriptionModel,
                       selectedModelID == model.id
@@ -921,6 +1008,9 @@ final class DictationEngine: ObservableObject {
             } catch TranscriptionError.missingAPIKey {
                 guard usesSelectedTranscriptionModel, selectedModelID == model.id else { return }
                 modelState = .needsAPIKey
+            } catch TranscriptionError.modelNotDownloaded {
+                guard usesSelectedTranscriptionModel, selectedModelID == model.id else { return }
+                modelState = .notDownloaded
             } catch {
                 guard usesSelectedTranscriptionModel, selectedModelID == model.id else { return }
                 modelState = .failed(error.localizedDescription)
@@ -933,7 +1023,10 @@ final class DictationEngine: ObservableObject {
         lastError = nil
         switch event {
         case .pushToTalkBegan:
-            guard activity == .idle, canToggle else { return }
+            guard activity == .idle, canToggle else {
+                showMissingModelNotice()
+                return
+            }
             startRecording(mode: .pushToTalk)
 
         case .pushToTalkEnded:
@@ -964,6 +1057,7 @@ final class DictationEngine: ObservableObject {
             overlay.setLocked(true)
 
         case .toggle:
+            if activity == .idle { showMissingModelNotice() }
             toggleDictation()
 
         case .toggleMode:
@@ -973,6 +1067,8 @@ final class DictationEngine: ObservableObject {
             let suffix: String
             if needsProviderKey {
                 suffix = nextMode == .chatGPT ? " · Sign in needed" : " · Key needed"
+            } else if needsModelDownload {
+                suffix = " · No model downloaded"
             } else if nextMode == .pro,
                       proModeEngine == .instruct,
                       modelState != .ready {
@@ -990,6 +1086,15 @@ final class DictationEngine: ObservableObject {
         case .pasteLast:
             pasteLastDictation()
         }
+    }
+
+    /// Without this, a shortcut pressed before any model is downloaded would
+    /// do nothing at all.
+    private func showMissingModelNotice() {
+        guard activity == .idle, permissions.isComplete, needsModelDownload else { return }
+        modeBadge.show(
+            modelDownload == nil ? "Download a model first" : "Model still downloading"
+        )
     }
 
     private func startRecording(mode: RecordingMode) {
@@ -1069,8 +1174,8 @@ final class DictationEngine: ObservableObject {
             return false
         }
         switch selectedModel.backend {
-        case .localPhonon, .localParakeet: return true
-        case .localWhisper, .openAI: return false
+        case .localPhonon, .localTinyASR, .localParakeet: return true
+        case .localCohere, .localWhisper, .openAI: return false
         }
     }
 

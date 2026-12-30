@@ -568,7 +568,7 @@ private struct GeneralSettingsPane: View {
                             )
                         )
                         .disabled(engine.activity != .idle)
-                        Text("With Phonon or Parakeet, starts cleanup while you speak to reduce the wait after release. May send up to three extra draft transcripts and enabled context to OpenAI in the first 30 seconds, including recordings you later cancel.")
+                        Text("With Phonon, TinyASR or Parakeet, starts cleanup while you speak to reduce the wait after release. May send up to three extra draft transcripts and enabled context to OpenAI in the first 30 seconds, including recordings you later cancel.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -1080,22 +1080,10 @@ private struct ModelRow: View {
             .help(model.detail)
             .accessibilityLabel("\(model.name)\(status.map { ", \($0)" } ?? "")")
 
-            Button {
-                removableSize = ModelCache.downloadedBytes(for: model.id).map {
-                    ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
-                }
-                isConfirmingRemoval = true
-            } label: {
-                Image(systemName: "trash")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Signal.textSecondary)
-            }
-            .buttonStyle(.borderless)
-            .disabled(!isDownloaded || !engine.canRemoveDownloadedModel(model.id))
-            .opacity(isDownloaded ? 1 : 0)
-            .help(isSelected ? "Switch to another model to remove this one" : "Remove download")
-            .accessibilityHidden(!isDownloaded)
-            .padding(.trailing, 12)
+            trailingAction
+                .buttonStyle(.borderless)
+                .frame(width: 16)
+                .padding(.trailing, 12)
         }
         .animation(Signal.motion, value: isSelected)
         .alert("Remove \(model.name)?", isPresented: $isConfirmingRemoval) {
@@ -1104,17 +1092,55 @@ private struct ModelRow: View {
                 engine.removeDownloadedModel(model.id)
             }
         } message: {
-            Text("This frees \(removableSize ?? model.sizeLabel ?? "its downloaded data") of storage. Selecting it later downloads it again automatically.")
+            Text("This frees \(removableSize ?? model.sizeLabel ?? "its downloaded data") of storage. You can download it again later.")
         }
     }
 
-    /// Only states worth reading; "downloads on selection" is the default.
+    /// Download, cancel or remove, whichever applies.
+    @ViewBuilder
+    private var trailingAction: some View {
+        if !model.isLocal {
+            Color.clear.frame(height: 1)
+        } else if engine.downloadProgress(for: model.id) != nil {
+            Button(action: engine.cancelModelDownload) { actionIcon("xmark") }
+                .help("Cancel download")
+                .accessibilityLabel("Cancel \(model.name) download")
+        } else if isDownloaded {
+            Button {
+                removableSize = ModelCache.downloadedBytes(for: model.id).map {
+                    ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
+                }
+                isConfirmingRemoval = true
+            } label: {
+                actionIcon("trash")
+            }
+            .disabled(!engine.canRemoveDownloadedModel(model.id))
+            .help(isSelected ? "Switch to another model to remove this one" : "Remove download")
+            .accessibilityLabel("Remove \(model.name) download")
+        } else {
+            Button { engine.downloadModel(model.id) } label: { actionIcon("arrow.down.circle") }
+                .disabled(engine.modelDownload != nil)
+                .help(engine.modelDownload == nil ? "Download" : "Another model is downloading")
+                .accessibilityLabel("Download \(model.name)")
+        }
+    }
+
+    private func actionIcon(_ systemImage: String) -> some View {
+        Image(systemName: systemImage)
+            .font(.system(size: 11))
+            .foregroundStyle(Signal.textSecondary)
+    }
+
+    /// Only states worth reading; "not downloaded" is the default.
     private var status: String? {
         if model.isLocal {
+            if let progress = engine.downloadProgress(for: model.id) {
+                return "\(Int(progress * 100))%"
+            }
             if isSelected {
                 switch engine.modelState {
-                case let .downloading(progress):
-                    return "\(Int(progress * 100))%"
+                case .notDownloaded:
+                    return "Not downloaded"
                 case .warming, .starting:
                     return "Loading"
                 case .failed:

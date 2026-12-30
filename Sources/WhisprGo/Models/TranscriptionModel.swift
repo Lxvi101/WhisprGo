@@ -2,6 +2,9 @@ import Foundation
 
 enum TranscriptionBackend: Hashable, Sendable {
     case localPhonon(PhononVariant, sizeMB: Int)
+    /// One language pack at a time; the size is that of a typical pack.
+    case localTinyASR(sizeMB: Int)
+    case localCohere(CohereVariant, sizeMB: Int)
     case localParakeet(sizeMB: Int)
     case localWhisper(variant: String, sizeMB: Int)
     case openAI(model: String)
@@ -20,8 +23,9 @@ struct TranscriptionModel: Identifiable, Hashable, Sendable {
     struct Highlights: Hashable, Sendable {
         let languageCount: Int
         /// Average word error rate on the Open ASR Leaderboard's seven
-        /// English test sets, in percent (lower is better).
-        let englishWordErrorRate: Double
+        /// English test sets, in percent (lower is better). nil when the
+        /// model has no published result there.
+        let englishWordErrorRate: Double?
         let tagline: String
     }
 
@@ -36,7 +40,7 @@ struct TranscriptionModel: Identifiable, Hashable, Sendable {
 
     var isLocal: Bool {
         switch backend {
-        case .localPhonon, .localParakeet, .localWhisper:
+        case .localPhonon, .localTinyASR, .localCohere, .localParakeet, .localWhisper:
             return true
         case .openAI:
             return false
@@ -44,30 +48,36 @@ struct TranscriptionModel: Identifiable, Hashable, Sendable {
     }
 
     var providerName: String {
+        isLocal ? "On device" : "OpenAI"
+    }
+
+    /// Download size in megabytes; nil for cloud models.
+    var downloadMegabytes: Int? {
         switch backend {
-        case .localPhonon, .localParakeet, .localWhisper:
-            return "On device"
+        case let .localPhonon(_, size),
+             let .localTinyASR(size),
+             let .localCohere(_, size),
+             let .localParakeet(size),
+             let .localWhisper(_, size):
+            return size
         case .openAI:
-            return "OpenAI"
+            return nil
         }
     }
 
     var sizeLabel: String? {
-        let sizeMB: Int
-        switch backend {
-        case let .localPhonon(_, size), let .localParakeet(size), let .localWhisper(_, size):
-            sizeMB = size
-        case .openAI:
-            return nil
+        downloadMegabytes.map { size in
+            size >= 1_000
+                ? String(format: "%.1f GB", Double(size) / 1_000)
+                : "\(size) MB"
         }
-        return sizeMB >= 1_000
-            ? String(format: "%.1f GB", Double(sizeMB) / 1_000)
-            : "\(sizeMB) MB"
     }
 }
 
 enum ModelCatalog {
+    /// Selected on a new installation. It still waits for a download click.
     static let defaultModelID = "local.phonon.2.5"
+    static let tinyASRModelID = "local.tinyasr"
 
     static let all: [TranscriptionModel] = [
         TranscriptionModel(
@@ -96,6 +106,34 @@ enum ModelCatalog {
                 languageCount: 1,
                 englishWordErrorRate: 4.82,
                 tagline: "Sharpest English"
+            )
+        ),
+        TranscriptionModel(
+            id: "local.cohere.transcribe.2.nano",
+            name: "Cohere Transcribe 2 Nano",
+            detail: "Accurate in 14 languages, including Arabic, Chinese, Japanese, Korean and Vietnamese",
+            backend: .localCohere(.nano, sizeMB: 454),
+            languages: "14 languages",
+            speed: "Fast",
+            tier: .featured,
+            highlights: .init(
+                languageCount: 14,
+                englishWordErrorRate: 5.22,
+                tagline: "Europe and Asia"
+            )
+        ),
+        TranscriptionModel(
+            id: ModelCatalog.tinyASRModelID,
+            name: "TinyASR",
+            detail: "Telegram's small model. Transcribes one language at a time, chosen by you",
+            backend: .localTinyASR(sizeMB: 35),
+            languages: "75 languages",
+            speed: "Very fast",
+            tier: .featured,
+            highlights: .init(
+                languageCount: 75,
+                englishWordErrorRate: nil,
+                tagline: "Tiny, by Telegram"
             )
         ),
         TranscriptionModel(

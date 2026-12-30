@@ -14,8 +14,14 @@ struct MenuBarView: View {
                     MenuErrorNotice(message: error)
                 }
 
-                if case let .downloading(progress) = engine.modelState {
-                    DownloadProgress(progress: progress)
+                if let download = engine.modelDownload {
+                    DownloadProgress(
+                        modelName: ModelCatalog.model(id: download.modelID).name,
+                        progress: download.progress,
+                        cancel: engine.cancelModelDownload
+                    )
+                } else if engine.needsModelDownload {
+                    ModelDownloadNotice(engine: engine)
                 }
 
                 if !engine.permissions.isComplete {
@@ -473,18 +479,64 @@ struct DotProgressBar: View {
     }
 }
 
+/// Asks before anything is downloaded.
+private struct ModelDownloadNotice: View {
+    @ObservedObject var engine: DictationEngine
+
+    var body: some View {
+        MinimalPanel(padding: 12) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(title)
+                    .font(.system(size: 12))
+                HStack(spacing: 6) {
+                    ModelDownloadButton(
+                        model: engine.selectedModel,
+                        engine: engine,
+                        prominent: true,
+                        showsSize: true
+                    )
+                    Button("All Models") {
+                        SettingsWindowController.shared.show(engine: engine, tab: .models)
+                    }
+                    .buttonStyle(SignalPillButtonStyle())
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var title: String {
+        let model = engine.selectedModel
+        return model.id == ModelCatalog.tinyASRModelID
+            ? "\(model.name) needs its \(engine.tinyASRLanguage.name) model."
+            : "\(model.name) is not on this Mac yet."
+    }
+}
+
 private struct DownloadProgress: View {
+    let modelName: String
     let progress: Double
+    let cancel: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Downloading model")
+                Text("Downloading \(modelName)")
+                    .lineLimit(1)
                 Spacer()
                 Text("\(Int(progress * 100))%")
                     .monospacedDigit()
                     .foregroundStyle(Signal.textSecondary)
                     .contentTransition(.numericText())
+                Button(action: cancel) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Signal.textSecondary)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Cancel download")
+                .accessibilityLabel("Cancel download")
             }
             .font(.system(size: 12))
             DotProgressBar(progress: progress)

@@ -94,11 +94,11 @@ enum CommandLineTool {
             let selected = profile.id == settings.profile.id ? " (selected)" : ""
             print("  \(profile.name)\(selected)")
         }
-        print("\nMODELS (--model, for fast and instruct)")
+        print("\nMODELS (--model, for fast and instruct; --download fetches a missing one)")
         for model in ModelCatalog.all {
             let state: String
             if model.isLocal {
-                state = ModelCache.isDownloaded(model.id) ? "downloaded" : "downloads on first use"
+                state = ModelCache.isDownloaded(model.id) ? "downloaded" : "not downloaded · \(model.sizeLabel ?? "")"
             } else {
                 state = "OpenAI API key"
             }
@@ -232,7 +232,8 @@ struct FileTranscriptionJob {
             mode: options.mode ?? settings.mode,
             proEngine: options.proEngine ?? settings.proEngine,
             model: options.modelID.map(ModelCatalog.model(id:)) ?? settings.model,
-            profile: profile
+            profile: profile,
+            allowsModelDownload: options.downloadsModel
         ))
         let jobs = options.jobs ?? engine.defaultJobs
 

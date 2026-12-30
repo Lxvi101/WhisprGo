@@ -64,14 +64,14 @@ Keep the tag in the form `v<CFBundleShortVersionString>`. Before packaging, run:
 ```sh
 plutil -lint Packaging/Info.plist
 plutil -lint Packaging/WhisprGo.entitlements
-zsh -n Scripts/build-app.sh Scripts/build-dmg.sh Scripts/build-release.sh Scripts/generate-appcast.sh Scripts/build-mlx-metallib.sh
+zsh -n Scripts/build-app.sh Scripts/build-dmg.sh Scripts/build-release.sh Scripts/generate-appcast.sh Scripts/build-mlx-metallib.sh Scripts/build-tinyasr.sh
 git diff --check
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --configuration release
 ```
 
 mlx-swift 0.32.3 requires Swift tools 6.3. When Xcode's bundled Swift is older (Xcode 26.x ships 6.2), install the signed swift.org 6.3 toolchain under `~/Library/Developer/Toolchains` and export `TOOLCHAINS` with its bundle identifier (for 6.3.3: `org.swift.633202606251a`) for every `swift test`, `Scripts/build-app.sh`, and `Scripts/build-release.sh` run. `swift --version` must report 6.3 or newer.
 
-The Command Line Tools toolchain has no XCTest, so tests use Xcode's toolchain. `PhononTests.testTranscriptsMatchFermionReferenceRuntime` is skipped unless `PHONON_TEST_ARCHIVES` and `PHONON_TEST_AUDIO` point at the published archives and reference audio, and `mlx.metallib` from `.build/mlx-metallib/` is copied next to the test binary.
+The Command Line Tools toolchain has no XCTest, so tests use Xcode's toolchain. `PhononTests.testTranscriptsMatchFermionReferenceRuntime` is skipped unless `PHONON_TEST_ARCHIVES` and `PHONON_TEST_AUDIO` point at the published archives and reference audio, and `mlx.metallib` from `.build/mlx-metallib/` is copied next to the test binary. `ModelDownloadTests.testRealModelsTranscribeSpeech` downloads and runs Cohere and TinyASR models only when `MODEL_TEST_IDS` and `MODEL_TEST_AUDIO` are set.
 
 Do not run performance benchmarks unless the user requests them. A code-review performance audit is separate from release correctness checks.
 
@@ -96,7 +96,11 @@ Override these only when the stored identity/profile genuinely changed. The scri
 4. Notarize and staple the DMG.
 5. Verify the signatures and Gatekeeper assessments.
 
-Phonon 2.5, the default on-device model, runs on MLX. SwiftPM does not compile MLX's Metal kernels, so `Scripts/build-app.sh` calls `Scripts/build-mlx-metallib.sh`, which needs Xcode's Metal toolchain (it falls back to `/Applications/Xcode.app` when `xcode-select` points at the Command Line Tools). The result ships as `Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib`; the script signs that bundle before the app. Without it the app launches but Phonon fails to load.
+Phonon 2.5, the suggested on-device model, runs on MLX. SwiftPM does not compile MLX's Metal kernels, so `Scripts/build-app.sh` calls `Scripts/build-mlx-metallib.sh`, which needs Xcode's Metal toolchain (it falls back to `/Applications/Xcode.app` when `xcode-select` points at the Command Line Tools). The result ships as `Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib`; the script signs that bundle before the app. Without it the app launches but Phonon fails to load.
+
+TinyASR is linked statically from `Vendor/TinyASR.xcframework` (Apple silicon only), which is committed so that neither the release build nor CI needs Rust. To update it, change the pinned commit in `Scripts/build-tinyasr.sh`, run the script with `TOOLCHAINS` set to the swift.org toolchain (it needs that toolchain's `llvm-objcopy`), and commit the regenerated framework. It adds no nested code to sign.
+
+On-device models are never bundled and never downloaded without the user pressing Download (or `--download` on the command line). Keep `TranscriptionRuntime.prepare` free of downloads; only `ModelInstaller` may fetch models.
 
 Expected output for version `X.Y.Z`:
 

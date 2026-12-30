@@ -16,7 +16,10 @@ let package = Package(
         ),
         .package(
             url: "https://github.com/FluidInference/FluidAudio.git",
-            exact: "0.15.5"
+            exact: "0.18.8",
+            // Speech recognition only: no text-to-speech, diarization or
+            // bundled text-normalization library.
+            traits: []
         ),
         .package(
             url: "https://github.com/sparkle-project/Sparkle",
@@ -36,6 +39,7 @@ let package = Package(
             name: "WhisprGo",
             dependencies: [
                 "AtomicSupport",
+                "TinyASR",
                 .product(name: "FluidAudio", package: "FluidAudio"),
                 .product(name: "WhisperKit", package: "argmax-oss-swift"),
                 .product(name: "Sparkle", package: "Sparkle"),
@@ -55,6 +59,11 @@ let package = Package(
             name: "AtomicSupport",
             path: "Sources/AtomicSupport",
             publicHeadersPath: "include"
+        ),
+        // Built from source by Scripts/build-tinyasr.sh.
+        .binaryTarget(
+            name: "TinyASR",
+            path: "Vendor/TinyASR.xcframework"
         ),
         .testTarget(
             name: "WhisprGoTests",

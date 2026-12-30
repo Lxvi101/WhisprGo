@@ -115,6 +115,7 @@ enum TranscriptionError: LocalizedError {
     case invalidResponse
     case missingAPIKey
     case modelNotReady
+    case modelNotDownloaded(String)
     case remote(String)
 
     var errorDescription: String? {
@@ -125,6 +126,8 @@ enum TranscriptionError: LocalizedError {
             return "Add an OpenAI API key in Settings first."
         case .modelNotReady:
             return "The selected model is not ready yet."
+        case let .modelNotDownloaded(name):
+            return "\(name) is not downloaded."
         case let .remote(message):
             return message
         }
