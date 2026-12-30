@@ -22,6 +22,9 @@ pub enum RuntimeError {
     CloudModel(&'static str),
     #[error("{0} is not available on Windows")]
     Unsupported(&'static str),
+    /// Preparing never downloads; the user asks for that separately.
+    #[error("{0} is not downloaded")]
+    NotDownloaded(&'static str),
     #[error("no on-device model is loaded")]
     NotReady,
     /// A newer `prepare` (or `release`) replaced this one. Not a failure to
@@ -58,7 +61,7 @@ struct Resident {
     engine: LoadedModel,
 }
 
-/// The `prepare` currently downloading or loading a model. Further calls for
+/// The `prepare` currently loading a model. Further calls for
 /// the same model join it instead of starting over.
 struct Pending {
     model_id: &'static str,
@@ -100,17 +103,17 @@ impl TranscriptionRuntime {
         }
     }
 
-    /// Makes `model` resident: downloads it if needed (reporting `0..1`
-    /// download progress, then `1.0` while loading), loads it, and runs a
-    /// short warm-up decode. Releases any other resident model first so two
-    /// model graphs never coexist. Must run inside the shared Tokio runtime.
-    /// Errors for cloud models.
+    /// Makes `model` resident: loads it (reporting `1.0` once loading starts)
+    /// and runs a short warm-up decode. Releases any other resident model
+    /// first so two model graphs never coexist. Must run inside the shared
+    /// Tokio runtime. Errors for cloud models, and with
+    /// [`RuntimeError::NotDownloaded`] when files are missing: it never
+    /// downloads. Call [`store::download`] when the user asks for that.
     ///
     /// Returns at once if `model` is already resident. A second call for a
     /// model that is still being prepared waits for the first (mirroring its
     /// progress). A call for another model, or `release`, supersedes a pending
-    /// one, which then fails with [`RuntimeError::Superseded`]; its download
-    /// stops and resumes next time.
+    /// one, which then fails with [`RuntimeError::Superseded`].
     pub async fn prepare(
         &self,
         model: &'static TranscriptionModel,
@@ -147,7 +150,7 @@ impl TranscriptionRuntime {
     /// thread. Long audio is split at quiet points into windows the model
     /// handles well (Whisper: < 30 s). Errors if no model is resident.
     ///
-    /// Waits while a model is being loaded (not while it downloads).
+    /// Waits while a model is being loaded.
     /// Dropping the future stops decoding after the current window.
     pub async fn transcribe(&self, samples: &[f32]) -> anyhow::Result<String> {
         let gate = self.inner.gate.clone().lock_owned().await;
@@ -246,10 +249,8 @@ impl TranscriptionRuntime {
     ) -> anyhow::Result<()> {
         let superseded = || superseded(self.inner.generation.subscribe(), generation);
 
-        tokio::select! {
-            biased;
-            () = superseded() => return Err(RuntimeError::Superseded.into()),
-            result = store::download_reporting(model, publish) => result?,
+        if !store::is_downloaded(model) {
+            return Err(RuntimeError::NotDownloaded(model.name).into());
         }
         publish(1.0);
 
@@ -436,6 +437,19 @@ mod tests {
             Some(RuntimeError::CloudModel(_))
         ));
         assert_eq!(runtime.loaded_model_id(), None);
+    }
+
+    #[test]
+    fn missing_models_are_not_downloaded() {
+        let runtime = TranscriptionRuntime::new();
+        for model in ModelCatalog::local().filter(|m| !store::is_downloaded(m)) {
+            let error = whisprgo_core::rt::block_on(runtime.prepare(model, |_| {})).unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<RuntimeError>(),
+                Some(&RuntimeError::NotDownloaded(model.name))
+            );
+            assert!(!store::model_dir(model).exists());
+        }
     }
 
     #[test]

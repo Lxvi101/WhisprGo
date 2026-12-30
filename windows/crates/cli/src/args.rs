@@ -19,6 +19,8 @@ pub struct TranscribeOptions {
     pub pro_engine: Option<ProModeEngine>,
     /// `None` uses the app's model.
     pub model_id: Option<String>,
+    /// Models are only downloaded when asked for.
+    pub download_model: bool,
     /// `None` uses the app's selected profile.
     pub profile_name: Option<String>,
     pub output_directory: Option<String>,
@@ -37,6 +39,7 @@ impl Default for TranscribeOptions {
             mode: None,
             pro_engine: None,
             model_id: None,
+            download_model: false,
             profile_name: None,
             output_directory: None,
             timestamps: false,
@@ -135,6 +138,7 @@ fn parse_transcribe(arguments: &[String]) -> Result<TranscribeOptions, UsageErro
                 }
                 options.model_id = Some(id);
             }
+            "--download" => options.download_model = true,
             "-p" | "--profile" => options.profile_name = Some(value(&mut index)?),
             "-o" | "--output" => options.output_directory = Some(value(&mut index)?),
             "-t" | "--timestamps" => options.timestamps = true,
@@ -207,6 +211,7 @@ OPTIONS
       --pro-engine <e>   instruct or gemini. Default: the app's Pro engine.
       --model <id>       Transcription model for Fast and Instruct Pro.
                          Default: the app's model. See 'whisprgo modes'.
+      --download         Download the model first if this PC lacks it.
   -p, --profile <name>   Pro profile. Default: the app's selected profile.
   -o, --output <dir>     Write <name>.txt files here (folder structure is
                          kept). Without it, one file prints to stdout and
@@ -246,6 +251,7 @@ mod tests {
             "-j",
             "3",
             "-t",
+            "--download",
             "a.mp4",
             "--",
             "-b.wav",
@@ -258,6 +264,7 @@ mod tests {
         assert_eq!(options.chunk_seconds, 60.0);
         assert_eq!(options.jobs, Some(3));
         assert!(options.timestamps);
+        assert!(options.download_model);
         assert_eq!(options.inputs, vec!["a.mp4", "-b.wav"]);
     }
 

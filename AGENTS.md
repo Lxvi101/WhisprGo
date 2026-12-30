@@ -121,6 +121,16 @@ hdiutil verify .build/WhisprGo-X.Y.Z.dmg
 
 The app entitlement output must show `com.apple.security.device.audio-input = true`. Gatekeeper must report `accepted` with `source=Notarized Developer ID`.
 
+## Windows build
+
+`windows/` is versioned with the Mac app: set `version` in `windows/Cargo.toml` (and the workspace packages in `Cargo.lock`) to the same `X.Y.Z`. It cannot be built on a Mac. `.github/workflows/windows.yml` runs on pushes to `main` and `release/**` that touch `windows/`, tests the workspace, smoke-tests the packaged command line tool, and uploads `WhisprGo-X.Y.Z-windows-x64.zip` as an artifact. Push the release candidate to `release/X.Y.Z` first, wait for a green run, and publish the ZIP from the run whose `windows/` tree equals the released commit:
+
+```sh
+gh run download <run-id> --name WhisprGo-windows-x64 --dir /path/to/temp
+```
+
+The Windows build has no code-signing certificate, so the release notes must mention the SmartScreen warning. Sparkle and the Mac update check ignore the ZIP.
+
 ## Generate and verify the Sparkle feed
 
 After the final stapled DMG exists, run:
@@ -161,10 +171,10 @@ git commit -m "Release WhisprGo X.Y.Z"
 git push origin main
 ```
 
-Create a public GitHub release with the notarized DMG only:
+Create a public GitHub release with the notarized DMG and the Windows ZIP only (see "Windows build"):
 
 ```sh
-gh release create vX.Y.Z .build/WhisprGo-X.Y.Z.dmg \
+gh release create vX.Y.Z .build/WhisprGo-X.Y.Z.dmg WhisprGo-X.Y.Z-windows-x64.zip \
   --repo Lxvi101/WhisprGo \
   --target main \
   --title "WhisprGo X.Y.Z" \
@@ -180,7 +190,7 @@ gh release view vX.Y.Z --repo Lxvi101/WhisprGo --json url,tagName,isDraft,isPrer
 shasum -a 256 .build/WhisprGo-X.Y.Z.dmg
 ```
 
-The release must be public (`isDraft=false`, `isPrerelease=false` unless explicitly requested), target `main`, and contain exactly the expected DMG. The local SHA-256 must equal the asset digest returned by GitHub.
+The release must be public (`isDraft=false`, `isPrerelease=false` unless explicitly requested), target `main`, and contain exactly the expected DMG and Windows ZIP. The local SHA-256 of each must equal the asset digest returned by GitHub.
 
 Finally fetch the public feed, confirm it exactly matches the committed feed, and confirm the new asset URL responds:
 

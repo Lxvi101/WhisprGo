@@ -8,12 +8,12 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use futures::{FutureExt as _, StreamExt as _, channel::mpsc};
+use futures::{StreamExt as _, channel::mpsc};
 use gpui::{App, AsyncApp, Context, Entity, Global, Task, WeakEntity};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
-use whisprgo_asr::TranscriptionRuntime;
+use whisprgo_asr::{RuntimeError, TranscriptionRuntime};
 use whisprgo_audio::{AudioCapture, AudioInputRoute, AudioLevel, DeviceWatcher, devices};
 use whisprgo_cloud::draft::{DraftInput, ProCleanupDraft};
 use whisprgo_cloud::{
@@ -48,11 +48,21 @@ enum RecordingMode {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ModelState {
     Starting,
-    Downloading(f64),
+    /// The selected on-device model is not on this PC. Nothing downloads
+    /// until the user asks for it.
+    NotDownloaded,
     Warming,
     Ready,
     NeedsApiKey,
     Failed(String),
+}
+
+/// The one model download in progress, independent of the selected model, so
+/// dictation with another model keeps working meanwhile.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModelDownload {
+    pub model_id: &'static str,
+    pub progress: f64,
 }
 
 pub struct EngineGlobal(pub Entity<DictationEngine>);
@@ -95,6 +105,7 @@ pub struct DictationEngine {
     pub rerunning_history_id: Option<Uuid>,
     /// Bumped when downloaded models change, so model lists re-read disk state.
     pub model_cache_revision: u64,
+    pub model_download: Option<ModelDownload>,
 
     capture: Arc<AudioCapture>,
     runtime: TranscriptionRuntime,
@@ -114,6 +125,7 @@ pub struct DictationEngine {
     pro_preparation: Option<tokio::task::JoinHandle<()>>,
     pending_route_change: bool,
     prepare_task: Option<Task<()>>,
+    download_abort: Option<tokio::task::AbortHandle>,
     transcription_task: Option<Task<()>>,
     sign_in_task: Option<Task<()>>,
     rerun_task: Option<Task<()>>,
@@ -157,6 +169,7 @@ impl DictationEngine {
             recording_shortcut_for: None,
             rerunning_history_id: None,
             model_cache_revision: 0,
+            model_download: None,
             capture: Arc::new(AudioCapture::new()),
             runtime: TranscriptionRuntime::new(),
             openai: OpenAiTranscriber::new(),
@@ -174,6 +187,7 @@ impl DictationEngine {
             pro_preparation: None,
             pending_route_change: false,
             prepare_task: None,
+            download_abort: None,
             transcription_task: None,
             sign_in_task: None,
             rerun_task: None,
@@ -198,6 +212,9 @@ impl DictationEngine {
         self._device_watcher = None;
         if let Some(task) = self.pro_preparation.take() {
             task.abort();
+        }
+        if let Some(download) = self.download_abort.take() {
+            download.abort();
         }
         self.capture.shutdown();
         self.runtime.release();
@@ -294,7 +311,8 @@ impl DictationEngine {
         }
         match self.model_state {
             ModelState::Starting => "Starting",
-            ModelState::Downloading(_) => "Downloading model",
+            ModelState::NotDownloaded if self.model_download.is_some() => "Downloading model",
+            ModelState::NotDownloaded => "Download a model",
             ModelState::Warming => "Warming model",
             ModelState::Ready => "Ready",
             ModelState::NeedsApiKey => "API key needed",
@@ -342,7 +360,10 @@ impl DictationEngine {
         }
         match &self.model_state {
             ModelState::Starting => "Preparing WhisprGo".into(),
-            ModelState::Downloading(progress) => format!("{:.0}% downloaded", progress * 100.0),
+            ModelState::NotDownloaded => match self.model_download {
+                Some(download) => format!("{:.0}% downloaded", download.progress * 100.0),
+                None => "Choose one in Settings > Models".into(),
+            },
             ModelState::Warming => "Optimizing for this PC".into(),
             ModelState::Ready => String::new(),
             ModelState::NeedsApiKey => "Add your OpenAI key in Settings".into(),
@@ -469,9 +490,12 @@ impl DictationEngine {
             self.state_detail()
         } else {
             match &self.model_state {
-                ModelState::Downloading(progress) => {
-                    format!("Downloading the model · {:.0}%", progress * 100.0)
-                }
+                ModelState::NotDownloaded => match self.model_download {
+                    Some(download) => {
+                        format!("Downloading the model · {:.0}%", download.progress * 100.0)
+                    }
+                    None => "Download a model in Settings first".into(),
+                },
                 ModelState::Warming | ModelState::Starting => "Preparing the model…".into(),
                 ModelState::Failed(message) => message.clone(),
                 _ => return,
@@ -1067,46 +1091,34 @@ impl DictationEngine {
             cx.notify();
             return;
         }
-        self.model_state = ModelState::Starting;
-        let (progress_tx, mut progress_rx) = mpsc::unbounded::<f64>();
+        if !self.is_model_downloaded(model) {
+            self.runtime.release();
+            self.model_state = ModelState::NotDownloaded;
+            cx.notify();
+            return;
+        }
+        self.model_state = ModelState::Warming;
         let runtime = self.runtime.clone();
-        let mut job = rt::spawn(async move {
-            runtime
-                .prepare(model, move |progress| {
-                    let _ = progress_tx.unbounded_send(progress);
-                })
-                .await
-        })
-        .fuse();
+        let job = rt::spawn(async move { runtime.prepare(model, |_| {}).await });
         self.prepare_task = Some(cx.spawn(
             async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                let result = loop {
-                    futures::select_biased! {
-                        result = job => break result,
-                        progress = progress_rx.next() => {
-                            let Some(progress) = progress else { continue };
-                            let alive = this.update(cx, |engine, cx| {
-                                if engine.settings.selected_model_id != model.id { return; }
-                                engine.model_state = if progress < 0.999 {
-                                    ModelState::Downloading(progress)
-                                } else {
-                                    ModelState::Warming
-                                };
-                                cx.notify();
-                            });
-                            if alive.is_err() { return; }
-                        }
-                    }
-                };
+                let result = job.await;
                 let _ = this.update(cx, |engine, cx| {
                     if engine.settings.selected_model_id != model.id
                         || !engine.uses_selected_transcription_model()
                     {
                         return;
                     }
-                    engine.model_cache_revision += 1;
                     match result {
                         Ok(Ok(())) => engine.model_state = ModelState::Ready,
+                        Ok(Err(error))
+                            if matches!(
+                                error.downcast_ref::<RuntimeError>(),
+                                Some(RuntimeError::NotDownloaded(_))
+                            ) =>
+                        {
+                            engine.model_state = ModelState::NotDownloaded
+                        }
                         Ok(Err(error)) => {
                             let message = format!("{error:#}");
                             engine.model_state = ModelState::Failed(message.clone());
@@ -1122,6 +1134,90 @@ impl DictationEngine {
             },
         ));
         cx.notify();
+    }
+
+    /// The only way the app downloads a model: the user pressed Download.
+    pub fn download_model(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(model) = ModelCatalog::exact(id) else {
+            return;
+        };
+        if self.model_download.is_some() || !model.is_local() || self.is_model_downloaded(model) {
+            return;
+        }
+        self.last_error = None;
+        self.model_download = Some(ModelDownload {
+            model_id: model.id,
+            progress: 0.0,
+        });
+        let (progress_tx, mut progress_rx) = mpsc::unbounded::<f64>();
+        let job = rt::spawn(async move {
+            whisprgo_asr::store::download(model, move |progress| {
+                let _ = progress_tx.unbounded_send(progress);
+            })
+            .await
+        });
+        self.download_abort = Some(job.abort_handle());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            // The channel closes when the download ends, however it ends.
+            while let Some(progress) = progress_rx.next().await {
+                let alive = this.update(cx, |engine, cx| {
+                    if let Some(download) = &mut engine.model_download {
+                        download.progress = progress;
+                    }
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
+            let result = job.await;
+            if matches!(&result, Err(error) if error.is_cancelled()) {
+                // A cancelled download leaves nothing behind.
+                let _ = rt::spawn_blocking(move || whisprgo_asr::store::remove(model)).await;
+            }
+            let _ = this.update(cx, |engine, cx| {
+                engine.model_download = None;
+                engine.download_abort = None;
+                engine.model_cache_revision += 1;
+                if let Ok(Err(error)) = result {
+                    engine.last_error = Some(format!("{error:#}"));
+                }
+                engine.adopt_downloaded_model(model, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn cancel_model_download(&mut self) {
+        if let Some(download) = &self.download_abort {
+            download.abort();
+        }
+    }
+
+    /// Starts using a finished download when nothing else works yet. A working
+    /// selection stays; the new model is one click away.
+    fn adopt_downloaded_model(
+        &mut self,
+        model: &'static TranscriptionModel,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_model_downloaded(model) {
+            return;
+        }
+        let selected = self.selected_model();
+        if selected.id != model.id
+            && self.activity == Activity::Idle
+            && selected.is_local()
+            && !self.is_model_downloaded(selected)
+        {
+            self.settings.selected_model_id = model.id.to_string();
+            self.save_settings();
+        }
+        if self.selected_model().id == model.id {
+            self.prepare_selected_model(cx);
+        }
     }
 
     pub fn retry_model_preparation(&mut self, cx: &mut Context<Self>) {
@@ -1157,9 +1253,7 @@ impl DictationEngine {
         }
         self.model_cache_revision += 1;
         if model.id == self.settings.selected_model_id && self.uses_selected_transcription_model() {
-            self.model_state = ModelState::Failed(
-                "The selected model was removed. Select it again to download it.".into(),
-            );
+            self.model_state = ModelState::NotDownloaded;
         }
         cx.notify();
     }

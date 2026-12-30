@@ -103,7 +103,7 @@ fn print_modes() {
         } else if whisprgo_asr::store::is_downloaded(candidate) {
             "downloaded"
         } else {
-            "downloads on first use"
+            "not downloaded (--download fetches it)"
         };
         let default = if candidate.id == model.id {
             "  ← app default"
@@ -250,6 +250,7 @@ impl Job {
                 .map(ModelCatalog::model)
                 .unwrap_or_else(|| settings.selected_model()),
             profile,
+            download_model: self.options.download_model,
         });
         let jobs = self.options.jobs.unwrap_or_else(|| engine.default_jobs());
 

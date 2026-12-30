@@ -2,7 +2,9 @@
 
 All notable changes to WhisprGo are documented here.
 
-## Unreleased
+## 1.7.0 — 2026-12-30
+
+- First Windows release: a native app with push to talk, Fast, Pro and ChatGPT modes, and the command line tool. See `windows/README.md`.
 
 - On-device models are only downloaded when you press Download. Selecting a model, launching WhisprGo, or updating it never starts a download, and a download can be cancelled.
 - You can keep dictating with one model while another downloads.

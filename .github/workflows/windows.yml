@@ -1,0 +1,95 @@
+name: Windows
+
+on:
+  push:
+    branches: [main, "release/**"]
+    paths: ["windows/**", ".github/workflows/windows.yml"]
+  pull_request:
+    paths: ["windows/**", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: windows
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+      - name: Test
+        run: cargo test --locked --release --workspace --exclude whisprgo
+      - name: Build
+        run: cargo build --locked --release
+      - name: Package
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $name = "WhisprGo-$version-windows-x64"
+          $folder = "target/package/$name"
+          New-Item -ItemType Directory -Force $folder | Out-Null
+          Copy-Item target/release/WhisprGo.exe, target/release/whisprgo-cli.exe $folder
+          Copy-Item target/release/*.dll $folder
+          # PCs without the Visual C++ runtime could not start the app.
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
+          Copy-Item "$crt\msvcp140*.dll", "$crt\vcruntime140*.dll" $folder
+          Copy-Item ../LICENSE "$folder/LICENSE.txt"
+          Copy-Item README.md "$folder/README.md"
+          Get-ChildItem $folder | Format-Table Name, Length
+          foreach ($file in "WhisprGo.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll", "vcruntime140.dll", "msvcp140.dll") {
+            if (-not (Test-Path "$folder/$file")) { throw "$file is missing from the package" }
+          }
+          Compress-Archive -Path $folder -DestinationPath "target/package/$name.zip"
+          "PACKAGE=$folder" >> $env:GITHUB_ENV
+          "VERSION=$version" >> $env:GITHUB_ENV
+      - name: Smoke test
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $env:WHISPRGO_HOME = "$env:RUNNER_TEMP\whisprgo"
+          $cli = "$env:PACKAGE/whisprgo-cli.exe"
+          $reported = & $cli --version
+          if ($reported -ne "WhisprGo $env:VERSION") { throw "unexpected version: $reported" }
+
+          Add-Type -AssemblyName System.Speech
+          $wav = "$env:RUNNER_TEMP\speech.wav"
+          $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $voice.SetOutputToWaveFile($wav)
+          $voice.Speak("Please move the meeting with the marketing team to Thursday afternoon.")
+          $voice.Dispose()
+
+          # A missing model is an error, and nothing is fetched.
+          & $cli transcribe -m fast --model local.tiny.en $wav
+          if ($LASTEXITCODE -ne 69) { throw "expected exit code 69, got $LASTEXITCODE" }
+          if (Get-ChildItem $env:WHISPRGO_HOME -Recurse -File -ErrorAction SilentlyContinue | Where-Object Length -gt 1MB) { throw "a model was downloaded without being asked for" }
+
+          $text = & $cli transcribe -m fast --model local.tiny.en --download $wav | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "transcription failed with exit code $LASTEXITCODE" }
+          Write-Host $text
+          if ($text -notmatch "marketing") { throw "unexpected transcript" }
+
+          # The app itself starts and keeps running.
+          $app = Start-Process "$env:PACKAGE/WhisprGo.exe" -PassThru
+          Start-Sleep 12
+          $exited = $app.HasExited
+          Get-ChildItem $env:WHISPRGO_HOME -Recurse -Filter *.log | ForEach-Object { Get-Content $_ }
+          if ($exited) { throw "WhisprGo.exe exited with code $($app.ExitCode)" }
+          Stop-Process $app
+          exit 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WhisprGo-windows-x64
+          path: windows/target/package/*.zip
+          if-no-files-found: error

@@ -17,6 +17,8 @@ pub struct Configuration {
     pub pro_engine: ProModeEngine,
     pub model: &'static TranscriptionModel,
     pub profile: ProProfile,
+    /// Set by `--download`. Without it a missing model is an error.
+    pub download_model: bool,
 }
 
 pub struct SectionResult {
@@ -104,12 +106,12 @@ impl FileEngine {
                 auth.renew_if_needed_soon().await;
                 Backend::ChatGpt(ChatGptTranscriber::new(auth))
             }
-            DictationMode::Fast => transcriber(c.model, progress).await?,
+            DictationMode::Fast => transcriber(c.model, c.download_model, progress).await?,
             DictationMode::Pro => match c.pro_engine {
                 ProModeEngine::Instruct => {
                     let cleanup = InstructProClient::new()?;
                     Backend::Instruct {
-                        transcriber: Box::new(transcriber(c.model, progress).await?),
+                        transcriber: Box::new(transcriber(c.model, c.download_model, progress).await?),
                         cleanup,
                     }
                 }
@@ -155,6 +157,7 @@ impl FileEngine {
 
 async fn transcriber(
     model: &'static TranscriptionModel,
+    download: bool,
     progress: impl Fn(String) + Send + Sync + 'static,
 ) -> anyhow::Result<Backend> {
     match model.backend {
@@ -168,13 +171,21 @@ async fn transcriber(
             let runtime = TranscriptionRuntime::new();
             let name = model.name;
             progress(format!("Loading {name}…"));
-            runtime
-                .prepare(model, move |fraction| {
+            if !whisprgo_asr::store::is_downloaded(model) {
+                if !download {
+                    let size = model.size_label().unwrap_or_default();
+                    anyhow::bail!(
+                        "{name} is not downloaded. Add --download to download it ({size}), or download it in WhisprGo Settings > Models."
+                    );
+                }
+                whisprgo_asr::store::download(model, move |fraction| {
                     if fraction < 1.0 {
                         progress(format!("Downloading {name}… {:.0}%", fraction * 100.0));
                     }
                 })
                 .await?;
+            }
+            runtime.prepare(model, |_| {}).await?;
             Ok(Backend::Local(runtime))
         }
     }

@@ -62,7 +62,7 @@ Without `--mode`, the app's current mode is used. A model that is not on this Ma
 
 ## Install
 
-Download the latest DMG from [Releases](https://github.com/Lxvi101/WhisprGo/releases/latest), open it, and drag **WhisprGo** to Applications. This one bridge installation enables signed automatic updates for future releases. WhisprGo then checks in the background, verifies both the signed feed and update archive, and can install and relaunch without sending users back to GitHub.
+On Windows, see [windows/README.md](windows/README.md). On a Mac, download the latest DMG from [Releases](https://github.com/Lxvi101/WhisprGo/releases/latest), open it, and drag **WhisprGo** to Applications. This one bridge installation enables signed automatic updates for future releases. WhisprGo then checks in the background, verifies both the signed feed and update archive, and can install and relaunch without sending users back to GitHub.
 
 The Developer ID signature keeps WhisprGo's identity stable across releases, so macOS does not treat every update as a different app. macOS will ask for Microphone and Accessibility access on the first signed installation.
 

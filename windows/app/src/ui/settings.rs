@@ -594,13 +594,19 @@ fn model_group(title: &'static str, tier: ModelTier, description: &'static str) 
 
 fn model_row(model: &'static TranscriptionModel, cx: &mut App) -> AnyElement {
     let engine = engine(cx);
-    let (selected, status, downloaded, removable, can_change) = {
+    let (selected, status, downloaded, removable, can_change, downloading, can_download) = {
         let e = engine.read(cx);
         let selected = e.settings.selected_model_id == model.id;
         let downloaded = e.is_model_downloaded(model);
-        let status: Option<String> = if selected {
+        let progress = e
+            .model_download
+            .filter(|download| download.model_id == model.id)
+            .map(|download| download.progress);
+        let status: Option<String> = if let Some(progress) = progress {
+            Some(format!("Downloading {:.0}%", progress * 100.0))
+        } else if selected {
             Some(match &e.model_state {
-                ModelState::Downloading(p) => format!("Downloading {:.0}%", p * 100.0),
+                ModelState::NotDownloaded => "Not downloaded".into(),
                 ModelState::Warming | ModelState::Starting => "Preparing…".into(),
                 ModelState::Failed(_) => "Needs attention".into(),
                 ModelState::NeedsApiKey => "API key needed".into(),
@@ -617,6 +623,8 @@ fn model_row(model: &'static TranscriptionModel, cx: &mut App) -> AnyElement {
             downloaded,
             e.can_remove_downloaded_model(model),
             e.can_change_model(),
+            progress.is_some(),
+            model.is_local() && !downloaded && e.model_download.is_none(),
         )
     };
     let mut facts = vec![model.languages.to_string(), model.speed.to_string()];
@@ -684,6 +692,28 @@ fn model_row(model: &'static TranscriptionModel, cx: &mut App) -> AnyElement {
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(status),
+            )
+        })
+        .when(can_download, |row| {
+            let engine = engine.clone();
+            row.child(
+                Button::new(SharedString::from(format!("download-{}", model.id)))
+                    .small()
+                    .label("Download")
+                    .on_click(move |_, _, cx| {
+                        engine.update(cx, |engine, cx| engine.download_model(model.id, cx))
+                    }),
+            )
+        })
+        .when(downloading, |row| {
+            let engine = engine.clone();
+            row.child(
+                Button::new(SharedString::from(format!("cancel-{}", model.id)))
+                    .small()
+                    .label("Cancel")
+                    .on_click(move |_, _, cx| {
+                        engine.update(cx, |engine, _| engine.cancel_model_download())
+                    }),
             )
         })
         .when(downloaded && removable && model.is_local(), |row| {

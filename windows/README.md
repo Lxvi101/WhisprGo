@@ -24,6 +24,13 @@ where you were typing.
   pill at the bottom of the active monitor.
 - **History** of the last 50 dictations with audio, re-run, and copy.
 
+## Install
+
+Download `WhisprGo-<version>-windows-x64.zip` from
+[Releases](https://github.com/Lxvi101/WhisprGo/releases/latest), extract the whole folder
+somewhere permanent, and run `WhisprGo.exe`. Keep the files together. The build is not
+code-signed yet, so SmartScreen may warn: choose **More info > Run anyway**.
+
 ## Building
 
 Requirements: Rust 1.90+ (MSVC toolchain), Visual Studio 2022 Build Tools with the
@@ -36,8 +43,12 @@ cargo build --release            # target\release\WhisprGo.exe and whisprgo-cli.
 cargo test --workspace --exclude whisprgo
 ```
 
-The first launch downloads the selected model (Parakeet: about 670 MB) into
-`%LOCALAPPDATA%\WhisprGo\Models`.
+No model is downloaded until you press **Download** in Settings > Models (Parakeet:
+about 670 MB). Models are stored in `%LOCALAPPDATA%\WhisprGo\Models`.
+
+`.github/workflows/windows.yml` tests this workspace and packages
+`WhisprGo-<version>-windows-x64.zip`: both programs, the sherpa-onnx and ONNX Runtime
+libraries, and the Visual C++ runtime.
 
 ## Command line
 
@@ -48,6 +59,7 @@ profiles, keys, and sign-in as the app:
 whisprgo-cli transcribe -m fast lecture.mp4 > lecture.txt
 whisprgo-cli transcribe -m chatgpt -t -o $HOME\Transcripts D:\Course
 whisprgo-cli modes
+whisprgo-cli transcribe -m fast --download lecture.mp4   # fetch a missing model first
 ```
 
 Long recordings are split at quiet moments (`--chunk`), cloud modes send several
@@ -81,5 +93,6 @@ sections at once (`--jobs`), and finished files are skipped on the next run. Cop
 
 ## Not yet done
 
-- Installer, code signing, and update checks (there is no Windows release channel yet).
+- Installer, code signing, and update checks. Updating means replacing the folder.
+- TinyASR and Cohere Transcribe 2 Nano, which the Mac app offers.
 - Phonon 2.5 (needs a non-MLX runtime).

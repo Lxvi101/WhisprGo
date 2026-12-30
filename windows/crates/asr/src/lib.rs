@@ -5,7 +5,7 @@
 //! * [`store`]: download, verify, locate, and remove model files. Each model
 //!   lives in its own directory under `whisprgo_core::paths::models_dir()`.
 //! * [`runtime::TranscriptionRuntime`]: keeps exactly one local model resident,
-//!   prepares (download → load → warm up) and serializes inference.
+//!   prepares (load → warm up, never downloading) and serializes inference.
 //!
 //! Packaging: sherpa-onnx is linked dynamically. `sherpa-onnx-c-api.dll` and
 //! `onnxruntime.dll` must sit next to the executable (Cargo copies them into
